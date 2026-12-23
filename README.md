@@ -1,179 +1,101 @@
-# DisInfoTracer OSS 🔍
-**Trace disinformation back to its first web mention — 100% open-source, zero paid APIs.**
+# DisInfoTracer OSS
 
----
+Give it a claim, and it searches free web sources for earlier mentions, scores
+them, and shows a timeline of how the claim spread and changed. Prototype; no
+paid APIs or keys needed.
 
-## Tech Stack (all free/open-source)
+![Pipeline: preprocessing, query generation, retrieval, verification, scoring, origin analysis, output](docs/pipeline.png)
 
-| Component | Library / API | Key needed? |
-|---|---|---|
-| LLM reasoning | **Ollama** (llama3/mistral/phi3) — local | ❌ No |
-| LLM fallback | **HuggingFace** public inference | ❌ No |
-| Semantic similarity | **sentence-transformers** `all-MiniLM-L6-v2` | ❌ No |
-| Archive dating | **Wayback Machine CDX API** | ❌ No |
-| Web search | **DuckDuckGo Instant API** | ❌ No |
-| Web archive | **Common Crawl Index API** | ❌ No |
-| News search | **Bing News RSS** (no key) | ❌ No |
-| Scraping | **trafilatura** + BeautifulSoup | ❌ No |
-| Backend | **FastAPI** + uvicorn | ❌ No |
+> Results are leads to investigate, not proof of where a claim started.
 
----
+## How it works
 
-## Quick Start
+1. **Clean the claim** and pull out names, phrases and years.
+2. **Generate search queries** with an LLM, or with rules if none is available.
+3. **Search** Wayback Machine, DuckDuckGo, Common Crawl and Bing News. Reddit,
+   X/Twitter, Google Scholar and Archive.today are searched through DuckDuckGo.
+4. **Scrape and compare** up to 24 pages with the claim by text similarity.
+5. **Score the evidence**: 55% relevance, 25% source reliability, 10% search
+   source, 10% age.
+6. **Show the results**: earliest likely source, origin type, timeline, and how
+   the wording changed.
 
-### 1. Install Python dependencies
-```bash
-pip install fastapi uvicorn trafilatura requests aiohttp \
-            beautifulsoup4 sentence-transformers numpy \
-            scikit-learn python-multipart
-```
-
-### 2. (Optional but recommended) Install Ollama for LLM reasoning
-```bash
-# macOS / Linux
-curl -fsSL https://ollama.ai/install.sh | sh
-ollama pull llama3        # ~4GB, best quality
-# OR lighter alternatives:
-ollama pull mistral       # ~4GB
-ollama pull phi3          # ~2GB, fastest
-ollama serve              # starts on localhost:11434
-```
-
-### 3. Run the backend
-```bash
-python backend.py
-# Server starts at http://localhost:8000
-```
-
-### 4. Open the UI
-```
-http://localhost:8000
-```
-
----
-
-
-
-### Why startup may appear stuck
-
-On first run, `sentence-transformers` can take significant time to initialize/download model assets.
-That can delay FastAPI startup enough to fail short health checks.
-
-### Recommended smoke test on Windows
-
-```powershell
-cd disinfo
-.\.venv\Scripts\python.exe backend.py
-```
-
-Then wait until Uvicorn prints its running banner before opening:
-
-```
-http://localhost:8000
-```
-
-If startup remains too slow, you can still validate the code path with:
-
-```powershell
-cd disinfo
-.\.venv\Scripts\python.exe -c "import backend; print('Import successful')"
-```
-
----
-
-## How It Works
-
-```
-Claim Input
-    │
-    ▼
-[LLM / Rules] Decompose into 3-5 atomic search queries
-    │
-    ├──▶ Wayback Machine CDX API   (archived pages, date-sorted)
-    ├──▶ DuckDuckGo Instant API    (no key, no rate limit)
-    ├──▶ Common Crawl Index API    (petabyte web archive)
-    └──▶ Bing News RSS             (no key needed)
-    │
-    ▼
-Scrape each candidate URL (trafilatura)
-    │
-    ▼
-[sentence-transformers] Compute cosine similarity to claim
-    │
-    ▼
-[Ollama / Rules] Verify + classify each source
-    │
-    ▼
-[Ollama / HuggingFace / Rules] Origin analysis + mutation narrative
-    │
-    ▼
-Timeline + Mutation Chain + Earliest Source UI
-```
-
----
-
-## LLM Modes
-
-The system auto-detects and uses the best available LLM:
-
-| Mode | When used | Quality |
-|---|---|---|
-| `ollama+embeddings` | Ollama running locally | ★★★ Best |
-| `embeddings+rules` | No Ollama (fallback) | ★★ Good |
-| HuggingFace inference | Secondary fallback | ★★ Good |
-
-Even without Ollama, the **embedding-based verification** (sentence-transformers cosine similarity) gives solid relevance scoring with no LLM required.
-
----
-
-## Configuration
-
-Set environment variables to customize:
+## Quick start
 
 ```bash
-OLLAMA_URL=http://localhost:11434   # Ollama server URL
-OLLAMA_MODEL=llama3                  # Model to use (llama3, mistral, phi3)
+git clone https://github.com/thotab13/Disinfotracker-tool.git
+cd Disinfotracker-tool
+pip install -r requirements.txt
+python run.py
 ```
 
----
+Open http://localhost:8000. The first start can take a few minutes while the
+similarity model (`all-MiniLM-L6-v2`) downloads. If it can't be loaded, the app
+uses simpler word matching.
 
-## Changing the Ollama Model
+### Optional: better analysis with a local LLM
+
+Install [Ollama](https://ollama.com), then:
 
 ```bash
-# Faster / smaller
-ollama pull phi3
-OLLAMA_MODEL=phi3 python backend.py
-
-# More reasoning
-ollama pull llama3:70b
-OLLAMA_MODEL=llama3:70b python backend.py
-
-# Multilingual
-ollama pull aya
-OLLAMA_MODEL=aya python backend.py
+ollama pull llama3      # or mistral, or phi3 (smaller and faster)
 ```
 
----
+The app finds Ollama automatically. To change the settings, set these
+environment variables before starting:
 
-## Project Structure
+| Variable | Default |
+|---|---|
+| `OLLAMA_URL` | `http://localhost:11434` |
+| `OLLAMA_MODEL` | `llama3` |
+
+### Privacy
+
+Search queries based on your claim go to the search services above. Without
+Ollama, the claim is also sent to HuggingFace's public API before the app falls
+back to rules. The server accepts connections from your whole network and has no
+login, so don't expose it to the internet.
+
+## API
+
+| Request | Returns |
+|---|---|
+| `GET /status` | which LLM mode is active |
+| `POST /trace` with `{"claim": "..."}` | full trace result |
+| `GET /trace/{trace_id}` | a saved trace |
+
+## Folder structure
 
 ```
-disinfotracer-oss/
-├── backend.py      # FastAPI server, all pipeline logic
-├── index.html      # Single-file frontend (dark terminal UI)
-├── cache_oss.db    # SQLite cache (auto-created)
-└── README.md
+├── run.py                 start the server
+├── requirements.txt
+├── disinfotracer/
+│   ├── api.py             web endpoints and the trace pipeline
+│   ├── text_utils.py      claim cleaning, URL and date helpers
+│   ├── llm.py             queries, verification, origin analysis
+│   ├── search.py          search sources and page scraper
+│   ├── embeddings.py      text similarity
+│   ├── evidence.py        scoring, clustering, mutation chain
+│   ├── storage.py         SQLite cache and saved traces
+│   ├── config.py          settings and scoring weights
+│   └── static/index.html  web page
+├── docs/
+│   ├── pipeline.png
+│   └── Digital_Plugin_Liability.pptx
+└── data/                  created on first run, not in Git
 ```
 
----
+**To add a search source**, write a function in `search.py` like
+`wayback_search()` and call it in `trace_claim()` in `api.py`.
 
-## Extending
+## Known limitations
 
-### Add more search sources
-In `backend.py`, add a new function following the pattern of `wayback_search()` and call it in the `trace_claim()` endpoint.
-
-### Use a different embedding model
-Change `"all-MiniLM-L6-v2"` in `get_embedder()` to any HuggingFace sentence-transformer, e.g. `"all-mpnet-base-v2"` for higher accuracy.
-
-### Add date-range binary search
-The Wayback CDX API supports `from` and `to` params — implement a binary search to pinpoint the earliest date a claim appeared within a narrowing date window.
+- Pages from DuckDuckGo's instant results have no date, but are sorted as the
+  oldest. One of them can wrongly be shown as the earliest source.
+- Bing News dates are not read, so those results show as "unknown".
+- Wayback Machine results are read from the live page, not the archived copy,
+  so the text may differ from what was there on the listed date.
+- Wayback Machine and Common Crawl are searched by web address, not page text.
+- For some topics (such as 5G, elections or climate) the rules assign an origin
+  type from keywords alone, not from evidence.
+- Accuracy has not been formally evaluated.

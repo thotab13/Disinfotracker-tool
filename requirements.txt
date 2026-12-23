@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+requests
+trafilatura
+beautifulsoup4
+lxml
+numpy
+sentence-transformers
